@@ -39,6 +39,10 @@ InpRewardRatio=2.00000000
 InpTarget=2
 InpCloseFlip=true
 
+; --- Partial Profit Taking ---
+InpEnablePartialTP=true
+InpPartialClosePct=50.00000000
+
 ; --- Advanced Anti-Chop Filters (ENABLED) ---
 InpUseVol=false
 InpUseAdx=true
@@ -47,10 +51,24 @@ InpUseStreng=true
 InpStrengMin=0.55000000
 InpUseConfirm=true
 InpCoolBars=2
+InpUseMTFConfluence=true
 
 ; --- Choppy & Range Market Protection (Strict Trend Lockout & Max 1 Trade) ---
 InpMaxSameDirTrades=1
 InpBlockOpposite=true
+
+; --- Break-Even Protection (Instant Lock at TP1 with $0.20 buffer) ---
+InpEnableBE=true
+InpBeTrigger=0
+InpBeTriggerPts=100.00000000
+InpBeOffsetPrice=0.20000000
+
+; --- Asian Session & Time Filter (Block Asian Dead-Zone 00:00-08:00 Server Time) ---
+InpTimeFilter=1
+InpAsianStartHour=0
+InpAsianEndHour=8
+InpCustomStartHour=8
+InpCustomEndHour=21
 
 ; --- EA System Settings ---
 InpMagicNumber=1284902

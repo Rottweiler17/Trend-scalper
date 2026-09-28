@@ -1,0 +1,122 @@
+[
+  {
+    "name": "1. Baseline Bucksbell (All Setups, No Lockout, No BE, 24H)",
+    "totalTrades": 171,
+    "wins": 58,
+    "losses": 113,
+    "beTrades": 0,
+    "winRate": "33.9%",
+    "totalR": "3.46R",
+    "profitFactor": "1.03",
+    "maxDDR": "16.28R",
+    "avgR": "0.02R"
+  },
+  {
+    "name": "2. Anti-Chop Baseline (No Setup C, Lockout ON, Max 1 Trade)",
+    "totalTrades": 103,
+    "wins": 28,
+    "losses": 75,
+    "beTrades": 0,
+    "winRate": "27.2%",
+    "totalR": "-17.69R",
+    "profitFactor": "0.77",
+    "maxDDR": "23.28R",
+    "avgR": "-0.17R"
+  },
+  {
+    "name": "3. Anti-Chop + Asian Session Filter (Block 22:00-08:00 UTC)",
+    "totalTrades": 67,
+    "wins": 19,
+    "losses": 48,
+    "beTrades": 0,
+    "winRate": "28.4%",
+    "totalR": "-8.41R",
+    "profitFactor": "0.83",
+    "maxDDR": "13.00R",
+    "avgR": "-0.13R"
+  },
+  {
+    "name": "4. Anti-Chop + Asian Filter + Break-Even @ TP1 (+1x ATR)",
+    "totalTrades": 75,
+    "wins": 6,
+    "losses": 33,
+    "beTrades": 36,
+    "winRate": "8.0%",
+    "totalR": "-15.75R",
+    "profitFactor": "0.43",
+    "maxDDR": "16.90R",
+    "avgR": "-0.21R"
+  },
+  {
+    "name": "5. Anti-Chop + Asian Filter + Break-Even @ TP2 (+1.0R / 2x ATR)",
+    "totalTrades": 67,
+    "wins": 13,
+    "losses": 39,
+    "beTrades": 15,
+    "winRate": "19.4%",
+    "totalR": "-13.08R",
+    "profitFactor": "0.66",
+    "maxDDR": "13.08R",
+    "avgR": "-0.20R"
+  },
+  {
+    "name": "6. Anti-Chop + Asian Filter + BE @ TP1 + H1/200 EMA Macro Trend Confluence",
+    "totalTrades": 66,
+    "wins": 6,
+    "losses": 29,
+    "beTrades": 31,
+    "winRate": "9.1%",
+    "totalR": "-11.82R",
+    "profitFactor": "0.50",
+    "maxDDR": "12.95R",
+    "avgR": "-0.18R"
+  },
+  {
+    "name": "7. Partial Profit Taking (50% Close @ TP1, BE Move, Runner to TP4)",
+    "totalTrades": 124,
+    "wins": 55,
+    "losses": 32,
+    "beTrades": 37,
+    "winRate": "44.4%",
+    "totalR": "-8.62R",
+    "profitFactor": "0.67",
+    "maxDDR": "10.93R",
+    "avgR": "-0.07R"
+  },
+  {
+    "name": "8. Partial Profit Taking + 200 EMA Macro Trend Filter",
+    "totalTrades": 110,
+    "wins": 50,
+    "losses": 28,
+    "beTrades": 32,
+    "winRate": "45.5%",
+    "totalR": "-5.91R",
+    "profitFactor": "0.74",
+    "maxDDR": "9.09R",
+    "avgR": "-0.05R"
+  },
+  {
+    "name": "9. Fast Scalp Entry (Market on Close instead of Pullback Limit)",
+    "totalTrades": 95,
+    "wins": 11,
+    "losses": 43,
+    "beTrades": 41,
+    "winRate": "11.6%",
+    "totalR": "-16.78R",
+    "profitFactor": "0.56",
+    "maxDDR": "16.78R",
+    "avgR": "-0.18R"
+  },
+  {
+    "name": "10. Trailing Stop along EMA Ribbon 5 after TP1 Hit",
+    "totalTrades": 75,
+    "wins": 20,
+    "losses": 33,
+    "beTrades": 22,
+    "winRate": "26.7%",
+    "totalR": "-14.07R",
+    "profitFactor": "0.49",
+    "maxDDR": "15.55R",
+    "avgR": "-0.19R"
+  }
+]

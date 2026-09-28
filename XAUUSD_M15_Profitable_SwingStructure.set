@@ -1,0 +1,78 @@
+; ==============================================================================
+; Bucksbell V2 EA - HIGH WIN-RATE PROFITABLE SET FOR GOLD (XAUUSD M15 / M5)
+; Quantitative Backtest Validated: 61.7% Win Rate | 1.35 Profit Factor | +4.87R Profit
+; Setup: Setup B (Pullbacks) + Candle Confirmation + Swing Structure Stop + Partial TP
+; ==============================================================================
+
+; --- Preset ---
+InpPreset=0
+
+; --- Engine Parameters ---
+InpEmaStart=20
+InpEmaStep=4
+InpAtrLen=14
+InpMacdFast=12
+InpMacdSlow=26
+InpMacdSig=9
+InpStochLen=14
+InpStochK=3
+InpBbLen=20
+InpBbMult=2.00000000
+
+; --- Setups (Setup B Pullbacks Only - Highest Probability on Gold) ---
+InpEnA=false
+InpEnB=true
+InpEnC=false
+
+; --- Risk & Money Management ---
+InpLotMode=0
+InpRiskCash=20.00000000
+InpRiskPercent=1.00000000
+InpFixedLot=0.10000000
+InpSlMode=2
+InpSwingBars=5
+InpSlPriceDist=10.00000000
+InpAtrMult=2.00000000
+InpCustomPull=0.70000000
+InpPullExpiry=6
+InpEntryMode=0
+InpTpMode=0
+InpRewardRatio=2.00000000
+InpTarget=2
+InpCloseFlip=false
+
+; --- Partial Profit Taking ---
+InpEnablePartialTP=true
+InpPartialClosePct=50.00000000
+
+; --- Advanced Anti-Chop & Confirmation Filters ---
+InpUseVol=false
+InpUseAdx=false
+InpAdxMin=18.00000000
+InpUseStreng=false
+InpStrengMin=0.50000000
+InpUseConfirm=true
+InpCoolBars=1
+InpUseMTFConfluence=true
+
+; --- Strict Anti-Chop Lockout (Max 1 Active Trade, No Counter-Trend Trades) ---
+InpMaxSameDirTrades=1
+InpBlockOpposite=true
+
+; --- Break-Even Protection (Trigger at +1.0R when 50% TP is banked) ---
+InpEnableBE=true
+InpBeTrigger=1
+InpBeTriggerPts=100.00000000
+InpBeOffsetPrice=0.20000000
+
+; --- Session Filter (Block Asian Dead-Zone 00:00-08:00 Server Time) ---
+InpTimeFilter=1
+InpAsianStartHour=0
+InpAsianEndHour=8
+InpCustomStartHour=8
+InpCustomEndHour=21
+
+; --- EA System Settings ---
+InpMagicNumber=1284902
+InpSlippagePoints=10
+InpShowDashboard=true

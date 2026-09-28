@@ -69,6 +69,20 @@ max_same_dir_trades = input.int(1, "Max Same-Direction Trades", minval=1, maxval
      tooltip="1 or 2 entries maximum. If 1: when a trade is running, do not take any new entries until it hits TP or SL. If 2: allows at most 2 active entries in the same trend direction before requiring a TP/SL hit.")
 block_opposite      = input.bool(true, "Strict Trend Lockout (No Opposite Trades)", group=grp_risk,
      tooltip="On by default to stop whipsaws in choppy markets. While a trade is running (or limit pending), completely blocks all opposite counter-trend signals. Trades will never flip or exit early; they must reach TP or SL.")
+use_be              = input.bool(true, "Enable Break-Even Protection", group=grp_risk,
+     tooltip="Move stop loss to entry price once the trade moves into profit, eliminating downside risk.")
+be_trigger          = input.string("After TP1 Hit", "Break-Even Trigger", options=["After TP1 Hit", "After +1.0R Reached", "After TP2 Hit"], group=grp_risk,
+     tooltip="Condition to trigger moving Stop Loss to Break-Even.")
+be_offset           = input.float(0.0, "Break-Even Lock Offset ($ / points)", step=0.1, minval=0.0, group=grp_risk,
+     tooltip="Extra distance past entry to lock in when moving to Break-Even (e.g. 0.20 to cover spread/commissions).")
+sl_style            = input.string("ATR Multiple", "Stop loss style", options=["ATR Multiple", "Swing Structure (Low/High)"], group=grp_risk,
+     tooltip="ATR Multiple calculates SL as N x ATR. Swing Structure anchors SL behind the recent swing low/high structure with a small buffer, providing natural breathing room.")
+swing_bars          = input.int(5, "Swing Lookback Bars", minval=2, maxval=20, group=grp_risk,
+     tooltip="Bars to search for the swing low/high when using Swing Structure SL.")
+tp_style            = input.string("Risk:Reward Ratio", "Target style", options=["Risk:Reward Ratio", "ATR Multiple (TP2/3/4)"], group=grp_risk,
+     tooltip="Risk:Reward Ratio targets a multiple of the actual Stop Loss distance (e.g. 1:1.5 or 1:2.0). ATR Multiple targets fixed ATR multiples.")
+tp_ratio            = input.float(2.0, "Target Risk:Reward Ratio", step=0.1, minval=0.5, group=grp_risk,
+     tooltip="Used when Target style is Risk:Reward Ratio. 2.0 means 1:2 R:R.")
 
 pull_atr   = is_cust ? c_pull   : (is_fast ? 0.4   : 0.7)
 runner_tgt = is_cust ? c_runner : "TP4"
@@ -88,9 +102,25 @@ use_confirm= input.bool(false, "Require a confirmation candle", group=grp_filt,
      tooltip="Wait for a candle closing in the signal's direction before acting. This costs you a bar of entry price. Off by default.")
 cool_bars  = input.int(0, "Cooldown bars after a signal", minval=0, group=grp_filt,
      tooltip="Block new signals for this many bars after one fires. Zero allows an immediate re-entry.")
+use_mtf_trend = input.bool(true, "M15 Ribbon Trend Alignment", group=grp_filt,
+     tooltip="Only take signals aligned with higher timeframe (15-min) ribbon direction to avoid counter-trend fakeouts.")
+
+// ── Session & Time filter ──────────────────────────────────────────────────
+grp_time   = "⑥ Session & Time filter"
+use_session_filter = input.bool(true, "Filter Asian Session Chop", group=grp_time,
+     tooltip="Filter new entries based on time of day to avoid low-liquidity ranges like the Asian session.")
+session_mode       = input.string("Block Asian Session", "Filter Mode", options=["Block Asian Session", "Trade Only Active Window"], group=grp_time,
+     tooltip="Block Asian Session: blocks signals during Asian session hours.\nTrade Only Active Window: strictly allows signals only during the specified active hours (e.g. London & NY).")
+asian_session      = input.session("2200-0800", "Asian Session Hours", group=grp_time,
+     tooltip="Time range for Asian session. Default 22:00-08:00 UTC (03:30-13:30 IST / 18:00-04:00 EDT).")
+active_session     = input.session("0700-2000", "Active Trading Window", group=grp_time,
+     tooltip="Active trading window (e.g. London + New York). Default 07:00-20:00 UTC (12:30-01:30 IST).")
+session_tz         = input.string("UTC", "Filter Timezone", options=["UTC", "Asia/Kolkata", "America/New_York", "Europe/London", "Exchange"], group=grp_time)
+color_session_bg   = input.bool(true, "Shade Asian Session on Chart", group=grp_time,
+     tooltip="Shades the background during the Asian session so you can easily spot dead-zones.")
 
 // ── Chart markers ───────────────────────────────────────────────────────────
-grp_mark    = "⑥ Chart markers"
+grp_mark    = "⑦ Chart markers"
 marker_mode = input.string("Compact", "Entry tag", options=["Arrows only", "Compact", "Detailed"], group=grp_mark,
      tooltip="Arrows only draws the triangles and the signal blocks, with no text. Compact adds a short tag on a leader line. Detailed writes the setup name in full.")
 marker_off  = input.float(1.1, "Entry tag distance (× ATR)", step=0.1, minval=0.2, group=grp_mark,
@@ -109,14 +139,14 @@ block_fill  = input.int(100, "Block shading (100 = none)", minval=60, maxval=100
      tooltip="100 leaves the block as a clean outline with no fill. Lower it for a faint tint inside.")
 
 // ── Panels ──────────────────────────────────────────────────────────────────
-grp_panel = "⑦ Panels"
+grp_panel = "⑧ Panels"
 show_ctx  = input.bool(true, "Multi-timeframe bias panel", group=grp_panel)
 show_mon  = input.bool(true, "Trade monitor panel",        group=grp_panel)
 ctx_pos   = input.string("Top Right", "Bias panel position", options=["Top Right","Top Left","Middle Right"], group=grp_panel)
 mon_pos   = input.string("Bottom Right", "Monitor position", options=["Bottom Right","Bottom Left","Middle Left"], group=grp_panel)
 
 // ── Theme ───────────────────────────────────────────────────────────────────
-grp_theme = "⑧ Theme"
+grp_theme = "⑨ Theme"
 c_up   = input.color(#00d4b1, "Bullish",          group=grp_theme)
 c_dn   = input.color(#ff4d6d, "Bearish",          group=grp_theme)
 c_gold = input.color(#f0b90b, "Highlight",        group=grp_theme)
@@ -198,8 +228,41 @@ setupC_sell = en_C and bb_break_bear and close < e1 and macd_bear
 raw_buy  = setupA_buy  or setupB_buy  or setupC_buy
 raw_sell = setupA_sell or setupB_sell or setupC_sell
 
-buy_signal  = raw_buy  and trend_ok and vol_ok and adx_ok and confirm_bull and cooldown_ok
-sell_signal = raw_sell and trend_ok and vol_ok and adx_ok and confirm_bear and cooldown_ok
+// Session & Time Filter condition
+in_asian   = not na(time(timeframe.period, asian_session, session_tz))
+in_active  = not na(time(timeframe.period, active_session, session_tz))
+
+session_ok = true
+if use_session_filter
+    if session_mode == "Block Asian Session"
+        session_ok := not in_asian
+    else if session_mode == "Trade Only Active Window"
+        session_ok := in_active
+
+bgcolor(color_session_bg and in_asian ? color.new(#3b82f6, 94) : na, title="Asian Session Background")
+
+// Higher timeframe bias evaluation for MTF trend confluence
+f_state() =>
+    q1  = ta.ema(close, ema_start)
+    q2  = ta.ema(close, ema_start + ema_step)
+    q3  = ta.ema(close, ema_start + ema_step*2)
+    q4  = ta.ema(close, ema_start + ema_step*3)
+    q5  = ta.ema(close, ema_start + ema_step*4)
+    q10 = ta.ema(close, ema_start + ema_step*9)
+    up = q1>q2 and q2>q3 and q3>q4 and q4>q5 and q5>q10
+    dn = q1<q2 and q2<q3 and q3<q4 and q4<q5 and q5<q10
+    up ? 1 : dn ? -1 : 0
+
+s15 = request.security(syminfo.tickerid, "15",  f_state(), lookahead=barmerge.lookahead_off)
+s60 = request.security(syminfo.tickerid, "60",  f_state(), lookahead=barmerge.lookahead_off)
+s240= request.security(syminfo.tickerid, "240", f_state(), lookahead=barmerge.lookahead_off)
+sD  = request.security(syminfo.tickerid, "D",   f_state(), lookahead=barmerge.lookahead_off)
+
+mtf_buy_ok  = not use_mtf_trend or s15 == 1
+mtf_sell_ok = not use_mtf_trend or s15 == -1
+
+buy_signal  = raw_buy  and trend_ok and vol_ok and adx_ok and confirm_bull and cooldown_ok and session_ok and mtf_buy_ok
+sell_signal = raw_sell and trend_ok and vol_ok and adx_ok and confirm_bear and cooldown_ok and session_ok and mtf_sell_ok
 
 rib_col = ribbon_bull ? color.new(c_up, 70) : ribbon_bear ? color.new(c_dn, 70) : color.new(#5a6478, 80)
 plot(e1,  color=rib_col, linewidth=1, title="Ribbon 1")
@@ -230,6 +293,7 @@ var bool   t1_tp2_hit  = false
 var bool   t1_tp3_hit  = false
 var bool   t1_tp4_hit  = false
 var float  t1_best_r   = 0.0
+var bool   t1_be_active= false
 var line   t1_l_entry  = na
 var line   t1_l_sl     = na
 var line   t1_l_tp1    = na
@@ -255,6 +319,7 @@ var bool   t2_tp2_hit  = false
 var bool   t2_tp3_hit  = false
 var bool   t2_tp4_hit  = false
 var float  t2_best_r   = 0.0
+var bool   t2_be_active= false
 var line   t2_l_entry  = na
 var line   t2_l_sl     = na
 var line   t2_l_tp1    = na
@@ -304,8 +369,27 @@ if t1_active
             t1_tp4_hit := true
         r_live1 = t1_risk_d > 0 ? (high - t1_entry_p) / t1_risk_d : 0.0
         t1_best_r := math.max(t1_best_r, r_live1)
+
+        // Break-Even Protection: move stop loss to entry + offset
+        if use_be and not t1_be_active
+            bool be_trig1 = false
+            if be_trigger == "After TP1 Hit" and t1_tp1_hit
+                be_trig1 := true
+            else if be_trigger == "After +1.0R Reached" and t1_best_r >= 1.0
+                be_trig1 := true
+            else if be_trigger == "After TP2 Hit" and t1_tp2_hit
+                be_trig1 := true
+            if be_trig1
+                t1_be_active := true
+                t1_sl_p := t1_entry_p + be_offset
+                if show_levels and not na(t1_l_sl)
+                    line.set_y1(t1_l_sl, t1_sl_p)
+                    line.set_y2(t1_l_sl, t1_sl_p)
+                if show_zones and not na(t1_z_loss)
+                    box.set_bottom(t1_z_loss, t1_sl_p)
+
         if low <= t1_sl_p
-            t1_exit_why := "STOP"
+            t1_exit_why := t1_be_active ? "BREAK-EVEN" : "STOP"
             t1_exit_px  := math.min(t1_sl_p, open)
         else if high >= t1_run_p
             t1_exit_why := runner_tgt
@@ -324,8 +408,27 @@ if t1_active
             t1_tp4_hit := true
         r_live1 = t1_risk_d > 0 ? (t1_entry_p - low) / t1_risk_d : 0.0
         t1_best_r := math.max(t1_best_r, r_live1)
+
+        // Break-Even Protection: move stop loss to entry - offset
+        if use_be and not t1_be_active
+            bool be_trig1 = false
+            if be_trigger == "After TP1 Hit" and t1_tp1_hit
+                be_trig1 := true
+            else if be_trigger == "After +1.0R Reached" and t1_best_r >= 1.0
+                be_trig1 := true
+            else if be_trigger == "After TP2 Hit" and t1_tp2_hit
+                be_trig1 := true
+            if be_trig1
+                t1_be_active := true
+                t1_sl_p := t1_entry_p - be_offset
+                if show_levels and not na(t1_l_sl)
+                    line.set_y1(t1_l_sl, t1_sl_p)
+                    line.set_y2(t1_l_sl, t1_sl_p)
+                if show_zones and not na(t1_z_loss)
+                    box.set_top(t1_z_loss, t1_sl_p)
+
         if high >= t1_sl_p
-            t1_exit_why := "STOP"
+            t1_exit_why := t1_be_active ? "BREAK-EVEN" : "STOP"
             t1_exit_px  := math.max(t1_sl_p, open)
         else if low <= t1_run_p
             t1_exit_why := runner_tgt
@@ -342,7 +445,7 @@ if t1_active
         last_res := t1_exit_why
 
         alert("⏹ CLOSED " + syminfo.ticker + " (" + timeframe.period + ")" +
-             "\nTrade #1: " + (t1_exit_why == "FLIP" ? "opposite signal" : t1_exit_why == "STOP" ? "stop loss" : "target " + t1_exit_why) +
+             "\nTrade #1: " + (t1_exit_why == "FLIP" ? "opposite signal" : t1_exit_why == "STOP" ? "stop loss" : t1_exit_why == "BREAK-EVEN" ? "break-even protection" : "target " + t1_exit_why) +
              "\nResult: " + str.tostring(r_done, "0.00") + "R at " + str.tostring(t1_exit_px, format.mintick) +
              "\nBest reached: " + str.tostring(t1_best_r, "0.00") + "R",
              alert.freq_once_per_bar_close)
@@ -368,6 +471,7 @@ if t1_active
         t1_z_win   := na
         t1_z_loss  := na
         t1_active  := false
+        t1_be_active := false
         t1_dir     := "None"
 
 // ── Exit Engine for Trade Slot 2 ─────────────────────────────────────────────
@@ -387,8 +491,27 @@ if t2_active
             t2_tp4_hit := true
         r_live2 = t2_risk_d > 0 ? (high - t2_entry_p) / t2_risk_d : 0.0
         t2_best_r := math.max(t2_best_r, r_live2)
+
+        // Break-Even Protection: move stop loss to entry + offset
+        if use_be and not t2_be_active
+            bool be_trig2 = false
+            if be_trigger == "After TP1 Hit" and t2_tp1_hit
+                be_trig2 := true
+            else if be_trigger == "After +1.0R Reached" and t2_best_r >= 1.0
+                be_trig2 := true
+            else if be_trigger == "After TP2 Hit" and t2_tp2_hit
+                be_trig2 := true
+            if be_trig2
+                t2_be_active := true
+                t2_sl_p := t2_entry_p + be_offset
+                if show_levels and not na(t2_l_sl)
+                    line.set_y1(t2_l_sl, t2_sl_p)
+                    line.set_y2(t2_l_sl, t2_sl_p)
+                if show_zones and not na(t2_z_loss)
+                    box.set_bottom(t2_z_loss, t2_sl_p)
+
         if low <= t2_sl_p
-            t2_exit_why := "STOP"
+            t2_exit_why := t2_be_active ? "BREAK-EVEN" : "STOP"
             t2_exit_px  := math.min(t2_sl_p, open)
         else if high >= t2_run_p
             t2_exit_why := runner_tgt
@@ -407,8 +530,27 @@ if t2_active
             t2_tp4_hit := true
         r_live2 = t2_risk_d > 0 ? (t2_entry_p - low) / t2_risk_d : 0.0
         t2_best_r := math.max(t2_best_r, r_live2)
+
+        // Break-Even Protection: move stop loss to entry - offset
+        if use_be and not t2_be_active
+            bool be_trig2 = false
+            if be_trigger == "After TP1 Hit" and t2_tp1_hit
+                be_trig2 := true
+            else if be_trigger == "After +1.0R Reached" and t2_best_r >= 1.0
+                be_trig2 := true
+            else if be_trigger == "After TP2 Hit" and t2_tp2_hit
+                be_trig2 := true
+            if be_trig2
+                t2_be_active := true
+                t2_sl_p := t2_entry_p - be_offset
+                if show_levels and not na(t2_l_sl)
+                    line.set_y1(t2_l_sl, t2_sl_p)
+                    line.set_y2(t2_l_sl, t2_sl_p)
+                if show_zones and not na(t2_z_loss)
+                    box.set_top(t2_z_loss, t2_sl_p)
+
         if high >= t2_sl_p
-            t2_exit_why := "STOP"
+            t2_exit_why := t2_be_active ? "BREAK-EVEN" : "STOP"
             t2_exit_px  := math.max(t2_sl_p, open)
         else if low <= t2_run_p
             t2_exit_why := runner_tgt
@@ -425,7 +567,7 @@ if t2_active
         last_res := t2_exit_why
 
         alert("⏹ CLOSED " + syminfo.ticker + " (" + timeframe.period + ")" +
-             "\nTrade #2: " + (t2_exit_why == "FLIP" ? "opposite signal" : t2_exit_why == "STOP" ? "stop loss" : "target " + t2_exit_why) +
+             "\nTrade #2: " + (t2_exit_why == "FLIP" ? "opposite signal" : t2_exit_why == "STOP" ? "stop loss" : t2_exit_why == "BREAK-EVEN" ? "break-even protection" : "target " + t2_exit_why) +
              "\nResult: " + str.tostring(r_done, "0.00") + "R at " + str.tostring(t2_exit_px, format.mintick) +
              "\nBest reached: " + str.tostring(t2_best_r, "0.00") + "R",
              alert.freq_once_per_bar_close)
@@ -451,6 +593,7 @@ if t2_active
         t2_z_win   := na
         t2_z_loss  := na
         t2_active  := false
+        t2_be_active := false
         t2_dir     := "None"
 
 // ── Entry ───────────────────────────────────────────────────────────────────
@@ -538,13 +681,23 @@ if can_enter_sell
 if open_dir != 0
     slot1_free  = not t1_active
     new_entry_p = open_px
-    new_risk_d  = open_atr * atr_mult
+    float new_risk_d = open_atr * atr_mult
+    if sl_style == "Swing Structure (Low/High)"
+        if open_dir > 0
+            sw_low = ta.lowest(low, swing_bars)
+            calc_d = math.max(open_px - sw_low + (open_atr * 0.20), open_atr * 0.8)
+            new_risk_d := math.min(calc_d, open_atr * 3.0)
+        else
+            sw_high = ta.highest(high, swing_bars)
+            calc_d = math.max(sw_high - open_px + (open_atr * 0.20), open_atr * 0.8)
+            new_risk_d := math.min(calc_d, open_atr * 3.0)
+
     new_sl_p    = open_dir > 0 ? open_px - new_risk_d : open_px + new_risk_d
-    new_tp1_p   = open_dir > 0 ? open_px + open_atr   : open_px - open_atr
-    new_tp2_p   = open_dir > 0 ? open_px + open_atr*2 : open_px - open_atr*2
+    new_tp1_p   = open_dir > 0 ? (tp_style == "Risk:Reward Ratio" ? open_px + new_risk_d * 1.0 : open_px + open_atr)   : (tp_style == "Risk:Reward Ratio" ? open_px - new_risk_d * 1.0 : open_px - open_atr)
+    new_tp2_p   = open_dir > 0 ? (tp_style == "Risk:Reward Ratio" ? open_px + new_risk_d * tp_ratio : open_px + open_atr*2) : (tp_style == "Risk:Reward Ratio" ? open_px - new_risk_d * tp_ratio : open_px - open_atr*2)
     new_tp3_p   = open_dir > 0 ? open_px + open_atr*3 : open_px - open_atr*3
     new_tp4_p   = open_dir > 0 ? open_px + open_atr*4 : open_px - open_atr*4
-    new_run_p   = n_tgt == 2 ? new_tp2_p : n_tgt == 3 ? new_tp3_p : new_tp4_p
+    new_run_p   = tp_style == "Risk:Reward Ratio" ? new_tp2_p : (n_tgt == 2 ? new_tp2_p : n_tgt == 3 ? new_tp3_p : new_tp4_p)
     new_dir     = open_dir > 0 ? "Long" : "Short"
 
     if slot1_free
@@ -564,6 +717,7 @@ if open_dir != 0
         t1_tp3_hit  := false
         t1_tp4_hit  := false
         t1_best_r   := 0.0
+        t1_be_active:= false
         if show_levels
             t1_l_entry := line.new(bar_index, new_entry_p, bar_index, new_entry_p, color=color.new(c_gold, 0), width=2)
             t1_l_sl    := line.new(bar_index, new_sl_p,    bar_index, new_sl_p,    color=color.new(c_dn, 20), width=1, style=line.style_dashed)
@@ -593,6 +747,7 @@ if open_dir != 0
         t2_tp3_hit  := false
         t2_tp4_hit  := false
         t2_best_r   := 0.0
+        t2_be_active:= false
         if show_levels
             t2_l_entry := line.new(bar_index, new_entry_p, bar_index, new_entry_p, color=color.new(c_gold, 0), width=2)
             t2_l_sl    := line.new(bar_index, new_sl_p,    bar_index, new_sl_p,    color=color.new(c_dn, 20), width=1, style=line.style_dashed)
@@ -696,6 +851,7 @@ p_risk_d    = t1_active ? t1_risk_d : t2_risk_d
 p_entry_idx = t1_active ? t1_entry_idx : t2_entry_idx
 p_eng       = t1_active ? t1_eng : t2_eng
 p_best_r    = t1_active ? t1_best_r : t2_best_r
+p_be_active = t1_active ? t1_be_active : t2_be_active
 
 if primary_active and show_levels and barstate.islast
     label.delete(lb_entry)
@@ -705,7 +861,7 @@ if primary_active and show_levels and barstate.islast
     label.delete(lb_tp3)
     label.delete(lb_tp4)
     lb_entry := label.new(x2, p_entry_p, "ENTRY  " + str.tostring(p_entry_p, format.mintick), color=color.new(c_gold, 0), textcolor=#0b0e14, style=label.style_label_left, size=size.small)
-    lb_sl    := label.new(x2, p_sl_p,    "STOP   " + str.tostring(p_sl_p, format.mintick),    color=color.new(c_dn, 15), textcolor=color.white, style=label.style_label_left, size=size.small)
+    lb_sl    := label.new(x2, p_sl_p,    (p_be_active ? "BE STOP " : "STOP   ") + str.tostring(p_sl_p, format.mintick), color=color.new(p_be_active ? color.orange : c_dn, 15), textcolor=color.white, style=label.style_label_left, size=size.small)
     lb_tp1   := label.new(x2, p_tp1_p, (p_tp1_hit ? "✓ " : "") + "TP1  " + str.tostring(p_tp1_p, format.mintick), color=color.new(c_up, p_tp1_hit ? 15 : 55), textcolor=color.white, style=label.style_label_left, size=size.small)
     lb_tp2   := label.new(x2, p_tp2_p, (p_tp2_hit ? "✓ " : "") + "TP2  " + str.tostring(p_tp2_p, format.mintick), color=color.new(c_up, p_tp2_hit ? 15 : 60), textcolor=color.white, style=label.style_label_left, size=size.small)
     if n_tgt >= 3
@@ -715,22 +871,7 @@ if primary_active and show_levels and barstate.islast
 
 bars_held = primary_active ? bar_index - p_entry_idx : 0
 
-// ── Higher timeframe bias ───────────────────────────────────────────────────
-f_state() =>
-    q1  = ta.ema(close, ema_start)
-    q2  = ta.ema(close, ema_start + ema_step)
-    q3  = ta.ema(close, ema_start + ema_step*2)
-    q4  = ta.ema(close, ema_start + ema_step*3)
-    q5  = ta.ema(close, ema_start + ema_step*4)
-    q10 = ta.ema(close, ema_start + ema_step*9)
-    up = q1>q2 and q2>q3 and q3>q4 and q4>q5 and q5>q10
-    dn = q1<q2 and q2<q3 and q3<q4 and q4<q5 and q5<q10
-    up ? 1 : dn ? -1 : 0
-
-s15 = request.security(syminfo.tickerid, "15",  f_state(), lookahead=barmerge.lookahead_off)
-s60 = request.security(syminfo.tickerid, "60",  f_state(), lookahead=barmerge.lookahead_off)
-s240= request.security(syminfo.tickerid, "240", f_state(), lookahead=barmerge.lookahead_off)
-sD  = request.security(syminfo.tickerid, "D",   f_state(), lookahead=barmerge.lookahead_off)
+// ── Higher timeframe bias (calculated above for MTF confluence and panel) ─────
 
 f_word(s) => s ==  1 ? "BULL" : s == -1 ? "BEAR" : "FLAT"
 f_arrow(s)=> s ==  1 ? "▲"    : s == -1 ? "▼"    : "─"
@@ -780,7 +921,9 @@ if barstate.islast
 
         table.cell(ctx, 0, 7, "NOTE", text_color=c_dim, text_size=size.tiny)
         table.cell(ctx, 1, 7, "", text_color=c_dim, text_size=size.tiny)
-        table.cell(ctx, 2, 7, adx_val > 18 ? "trending conditions" : "chop — size down", text_color = adx_val > 18 ? c_txt : c_gold, text_size=size.tiny)
+        note_txt = (use_session_filter and in_asian) ? "Asian chop — filtered" : (adx_val > 18 ? "trending conditions" : "chop — size down")
+        note_col = (use_session_filter and in_asian) ? color.orange : (adx_val > 18 ? c_txt : c_gold)
+        table.cell(ctx, 2, 7, note_txt, text_color = note_col, text_size=size.tiny)
 
     if show_mon
         in_trade = t1_active or t2_active
@@ -804,8 +947,8 @@ if barstate.islast
         table.cell(mon, 2, 2, in_trade ? str.tostring(bars_held_cnt) + " bars held" : waiting ? str.tostring(pull_expiry - (bar_index - pend_bar)) + " bars to fill" : "—", text_color=c_dim, text_size=size.tiny)
 
         table.cell(mon, 0, 3, "STOP", text_color=c_dim, text_size=size.tiny)
-        table.cell(mon, 1, 3, in_trade ? str.tostring(p_sl_p, format.mintick) : "—", text_color=c_txt, text_size=size.tiny, bgcolor=color.new(c_dn, 82))
-        table.cell(mon, 2, 3, in_trade ? "risk " + str.tostring(p_risk_d, "#.##") : "—", text_color=c_dim, text_size=size.tiny)
+        table.cell(mon, 1, 3, in_trade ? ((p_be_active ? "🛡️ " : "") + str.tostring(p_sl_p, format.mintick)) : "—", text_color=c_txt, text_size=size.tiny, bgcolor = p_be_active ? color.new(color.orange, 75) : color.new(c_dn, 82))
+        table.cell(mon, 2, 3, in_trade ? (p_be_active ? "BREAK-EVEN" : ("risk " + str.tostring(p_risk_d, "#.##"))) : "—", text_color=p_be_active ? color.orange : c_dim, text_size=size.tiny)
 
         ladder = (p_tp1_hit?"①":"◌") + " " + (p_tp2_hit?"②":"◌") + (n_tgt >= 3 ? " " + (p_tp3_hit?"③":"◌") : "") + (n_tgt >= 4 ? " " + (p_tp4_hit?"④":"◌") : "")
         hits   = (p_tp1_hit?1:0) + (p_tp2_hit?1:0) + (n_tgt >= 3 and p_tp3_hit ?1:0) + (n_tgt >= 4 and p_tp4_hit ?1:0)
@@ -833,4 +976,4 @@ if barstate.islast
 
         table.cell(mon, 0, 8, "LAST", text_color=c_dim, text_size=size.tiny)
         table.cell(mon, 1, 8, n_total > 0 ? str.tostring(last_r, "0.00") + "R" : "—", text_color = last_r >= 0 ? c_up : c_dn, text_size=size.tiny)
-        table.cell(mon, 2, 8, n_total > 0 ? (last_res == "FLIP" ? "closed on opposite signal" : last_res == "STOP" ? "stopped out" : "target " + last_res) : "—", text_color=c_dim, text_size=size.tiny)
+        table.cell(mon, 2, 8, n_total > 0 ? (last_res == "FLIP" ? "closed on opposite signal" : last_res == "STOP" ? "stopped out" : last_res == "BREAK-EVEN" ? "protected at break-even" : "target " + last_res) : "—", text_color=c_dim, text_size=size.tiny)

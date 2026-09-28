@@ -31,8 +31,9 @@ enum ENUM_ENTRY_MODE
 
 enum ENUM_SL_MODE
 {
-   SL_MODE_PRICE_DIST = 0, // Fixed Price Distance ($ for Gold)
-   SL_MODE_ATR        = 1  // Dynamic ATR Distance (ATR * Multiplier)
+   SL_MODE_PRICE_DIST      = 0, // Fixed Price Distance ($ for Gold)
+   SL_MODE_ATR             = 1, // Dynamic ATR Distance (ATR * Multiplier)
+   SL_MODE_SWING_STRUCTURE = 2  // Dynamic Market Structure (Swing Low/High of last N bars)
 };
 
 enum ENUM_TAKE_PROFIT
@@ -54,6 +55,21 @@ enum ENUM_LOT_MODE
    LOT_RISK_CASH = 0, // Fixed Cash Risk ($ Amount, e.g. $20)
    LOT_RISK_PERC = 1, // Risk % of Equity
    LOT_FIXED     = 2  // Fixed Lot Size
+};
+
+enum ENUM_BE_TRIGGER
+{
+   BE_TRIGGER_TP1 = 0,   // After TP1 Hit (1.0x ATR or +0.5R)
+   BE_TRIGGER_R1  = 1,   // After +1.0R Reached (1.0x Risk)
+   BE_TRIGGER_TP2 = 2,   // After TP2 Hit (2.0x ATR)
+   BE_TRIGGER_PTS = 3    // After Custom Points Profit
+};
+
+enum ENUM_TIME_FILTER
+{
+   TIME_FILTER_DISABLED     = 0, // Disabled (Trade 24 Hours)
+   TIME_FILTER_BLOCK_ASIAN   = 1, // Block Asian Session (Recommended)
+   TIME_FILTER_CUSTOM_WINDOW = 2  // Trade Only in Custom Hours Window
 };
 
 // ── Input Parameters ──────────────────────────────────────────────
@@ -82,9 +98,10 @@ input ENUM_LOT_MODE      InpLotMode        = LOT_RISK_CASH;        // Position S
 input double             InpRiskCash       = 20.0;                 // Fixed Cash Risk in $ (e.g. $20)
 input double             InpRiskPercent    = 1.0;                  // Risk % of Equity (if Risk % Mode)
 input double             InpFixedLot       = 0.10;                 // Fixed Lot Size (if Fixed Lot Mode)
-input ENUM_SL_MODE       InpSlMode         = SL_MODE_PRICE_DIST;   // Stop Loss Mode (Price Distance vs ATR)
+input ENUM_SL_MODE       InpSlMode         = SL_MODE_PRICE_DIST;   // Stop Loss Mode (Price Distance vs ATR vs Swing Structure)
 input double             InpSlPriceDist    = 10.0;                 // Fixed SL Distance in Price ($ for Gold, e.g. 10.0)
 input double             InpAtrMult        = 2.0;                  // ATR Stop Multiplier (used if SL Mode = ATR)
+input int                InpSwingBars      = 5;                    // Swing Lookback Bars (used if SL Mode = Swing Structure)
 input double             InpCustomPull     = 0.7;                  // Custom entry depth (× ATR)
 input int                InpPullExpiry     = 6;                    // Cancel unfilled entry after N bars
 input ENUM_ENTRY_MODE    InpEntryMode      = ENTRY_PULLBACK_LIMIT; // Entry style
@@ -101,12 +118,28 @@ input bool               InpUseStreng      = false;                // Ribbon fan
 input double             InpStrengMin      = 0.5;                  // Minimum |fast-slow| / ATR
 input bool               InpUseConfirm     = false;                // Require confirmation candle
 input int                InpCoolBars       = 0;                    // Cooldown bars after signal
+input bool               InpUseMTFConfluence = false;              // Require M15 Ribbon Alignment (Higher TF Trend Confluence)
 
 input group "=== ⑥ Choppy & Range Market Protection ==="
 input int                InpMaxSameDirTrades = 1;                 // Max Same-Direction Trades (1 or 2)
 input bool               InpBlockOpposite    = true;              // Lockout Opposite Trades (No Flip / Let Trade Hit TP/SL)
 
-input group "=== ⑦ EA System Settings ==="
+input group "=== ⑦ Break-Even Protection & Partial Profit ==="
+input bool               InpEnableBE         = true;                 // Enable Break-Even Protection
+input ENUM_BE_TRIGGER    InpBeTrigger        = BE_TRIGGER_TP1;       // Break-Even Trigger Condition
+input double             InpBeTriggerPts     = 100.0;                // Trigger Points (if Custom Points Mode)
+input double             InpBeOffsetPrice    = 0.20;                 // BE Lock Offset in Price ($/pts above entry)
+input bool               InpEnablePartialTP  = false;                // Bank Partial Profit at BE Trigger (Close % of lots)
+input double             InpPartialClosePct  = 50.0;                 // Partial Close Percentage (e.g. 50%)
+
+input group "=== ⑧ Asian Session & Time Filter ==="
+input ENUM_TIME_FILTER   InpTimeFilter       = TIME_FILTER_BLOCK_ASIAN;// Time Filter Mode
+input int                InpAsianStartHour   = 0;                    // Asian Session Start Hour (Server Time, 0-23)
+input int                InpAsianEndHour     = 8;                    // Asian Session End Hour (Server Time, 0-23)
+input int                InpCustomStartHour  = 8;                    // Custom Window Start Hour (Server Time, 0-23)
+input int                InpCustomEndHour    = 21;                   // Custom Window End Hour (Server Time, 0-23)
+
+input group "=== ⑨ EA System Settings ==="
 input ulong              InpMagicNumber    = 1284902;              // EA Magic Number
 input ulong              InpSlippagePoints = 10;                   // Max Slippage in Points
 input bool               InpShowDashboard  = true;                 // Show On-Chart HUD Dashboard
@@ -300,6 +333,191 @@ void CloseOnFlip(ENUM_POSITION_TYPE currentType)
 }
 
 //+------------------------------------------------------------------+
+//| Check if Current Server Time is Permitted for New Trades         |
+//+------------------------------------------------------------------+
+bool IsTimeAllowed()
+{
+   if(InpTimeFilter == TIME_FILTER_DISABLED) return true;
+
+   MqlDateTime dt;
+   TimeToStruct(TimeTradeServer(), dt);
+   int h = dt.hour;
+
+   if(InpTimeFilter == TIME_FILTER_BLOCK_ASIAN)
+   {
+      if(InpAsianStartHour <= InpAsianEndHour)
+      {
+         if(h >= InpAsianStartHour && h < InpAsianEndHour) return false;
+      }
+      else
+      {
+         if(h >= InpAsianStartHour || h < InpAsianEndHour) return false;
+      }
+      return true;
+   }
+   else if(InpTimeFilter == TIME_FILTER_CUSTOM_WINDOW)
+   {
+      if(InpCustomStartHour <= InpCustomEndHour)
+      {
+         if(h >= InpCustomStartHour && h < InpCustomEndHour) return true;
+         return false;
+      }
+      else
+      {
+         if(h >= InpCustomStartHour || h < InpCustomEndHour) return true;
+         return false;
+      }
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Real-Time Break-Even Protection (Runs on Every Tick)              |
+//+------------------------------------------------------------------+
+void ManageBreakEven()
+{
+   if(!InpEnableBE) return;
+
+   double atr_val = 0.0;
+   double atr_buf[];
+   ArraySetAsSeries(atr_buf, true);
+   if(CopyBuffer(h_atr, 0, 1, 1, atr_buf) > 0)
+      atr_val = atr_buf[0];
+
+   double stopsLevel = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(m_position.SelectByIndex(i))
+      {
+         if(m_position.Symbol() == _Symbol && m_position.Magic() == InpMagicNumber)
+         {
+            double openPrice = m_position.PriceOpen();
+            double currentSL = m_position.StopLoss();
+            double currentTP = m_position.TakeProfit();
+            ENUM_POSITION_TYPE posType = m_position.PositionType();
+
+            // Calculate initial risk distance if SL was set
+            double initialRisk = (currentSL > 0) ? MathAbs(openPrice - currentSL) : 0;
+            if(initialRisk <= 0)
+            {
+               initialRisk = (InpSlMode == SL_MODE_PRICE_DIST) ? InpSlPriceDist : (atr_val * InpAtrMult);
+            }
+
+            // Determine trigger distance
+            double triggerDist = 0.0;
+            switch(InpBeTrigger)
+            {
+               case BE_TRIGGER_TP1:
+                  triggerDist = (atr_val > 0) ? atr_val : (initialRisk * 0.5);
+                  break;
+               case BE_TRIGGER_R1:
+                  triggerDist = initialRisk;
+                  break;
+               case BE_TRIGGER_TP2:
+                  triggerDist = (atr_val > 0) ? (atr_val * 2.0) : initialRisk;
+                  break;
+               case BE_TRIGGER_PTS:
+                  triggerDist = InpBeTriggerPts * _Point;
+                  break;
+            }
+
+            if(triggerDist <= 0.0) continue;
+
+            if(posType == POSITION_TYPE_BUY)
+            {
+               double bid = m_symbol.Bid();
+               // Has price reached trigger level?
+               if(bid >= openPrice + triggerDist)
+               {
+                  double targetBE = NormalizeDouble(openPrice + InpBeOffsetPrice, _Digits);
+                  // Modify only if current SL is below targetBE
+                  if(currentSL < targetBE - (_Point * 0.5))
+                  {
+                     // Optional Partial Profit Taking (Close 50% and bank cash before moving SL to BE)
+                     if(InpEnablePartialTP)
+                     {
+                        double curVol = m_position.Volume();
+                        double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+                        double lotStep = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+                        double closeVol = MathFloor((curVol * (InpPartialClosePct / 100.0)) / lotStep) * lotStep;
+                        if(closeVol >= minLot && (curVol - closeVol) >= minLot)
+                        {
+                           if(m_trade.PositionClosePartial(m_position.Ticket(), closeVol))
+                           {
+                              PrintFormat("💰 Bucksbell V2: Banked %s%% Partial Profit on Buy #%I64u! Closed %s lots, %s lots running risk-free.",
+                                          DoubleToString(InpPartialClosePct, 0),
+                                          m_position.Ticket(),
+                                          DoubleToString(closeVol, 2),
+                                          DoubleToString(curVol - closeVol, 2));
+                           }
+                        }
+                     }
+
+                     if((bid - targetBE) >= stopsLevel)
+                     {
+                        if(m_trade.PositionModify(m_position.Ticket(), targetBE, currentTP))
+                        {
+                           PrintFormat("🛡️ Bucksbell V2: Buy #%I64u moved to Break-Even at %s (Bid: %s, Trigger: +%s)",
+                                       m_position.Ticket(),
+                                       DoubleToString(targetBE, _Digits),
+                                       DoubleToString(bid, _Digits),
+                                       DoubleToString(triggerDist, _Digits));
+                        }
+                     }
+                  }
+               }
+            }
+            else if(posType == POSITION_TYPE_SELL)
+            {
+               double ask = m_symbol.Ask();
+               // Has price reached trigger level?
+               if(ask <= openPrice - triggerDist)
+               {
+                  double targetBE = NormalizeDouble(openPrice - InpBeOffsetPrice, _Digits);
+                  // Modify only if current SL is 0 or above targetBE
+                  if(currentSL == 0.0 || currentSL > targetBE + (_Point * 0.5))
+                  {
+                     // Optional Partial Profit Taking
+                     if(InpEnablePartialTP)
+                     {
+                        double curVol = m_position.Volume();
+                        double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+                        double lotStep = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+                        double closeVol = MathFloor((curVol * (InpPartialClosePct / 100.0)) / lotStep) * lotStep;
+                        if(closeVol >= minLot && (curVol - closeVol) >= minLot)
+                        {
+                           if(m_trade.PositionClosePartial(m_position.Ticket(), closeVol))
+                           {
+                              PrintFormat("💰 Bucksbell V2: Banked %s%% Partial Profit on Sell #%I64u! Closed %s lots, %s lots running risk-free.",
+                                          DoubleToString(InpPartialClosePct, 0),
+                                          m_position.Ticket(),
+                                          DoubleToString(closeVol, 2),
+                                          DoubleToString(curVol - closeVol, 2));
+                           }
+                        }
+                     }
+
+                     if((targetBE - ask) >= stopsLevel)
+                     {
+                        if(m_trade.PositionModify(m_position.Ticket(), targetBE, currentTP))
+                        {
+                           PrintFormat("🛡️ Bucksbell V2: Sell #%I64u moved to Break-Even at %s (Ask: %s, Trigger: -%s)",
+                                       m_position.Ticket(),
+                                       DoubleToString(targetBE, _Digits),
+                                       DoubleToString(ask, _Digits),
+                                       DoubleToString(triggerDist, _Digits));
+                        }
+                     }
+                  }
+               }
+            }
+         }
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Calculate Multi-Timeframe Ribbon Alignment                       |
 //+------------------------------------------------------------------+
 int GetRibbonState(ENUM_TIMEFRAMES tf)
@@ -337,6 +555,9 @@ void OnTick()
    // Always refresh symbol quotes
    m_symbol.RefreshRates();
 
+   // Instant real-time protection: Manage Break-Even on active positions every tick
+   ManageBreakEven();
+
    // Run trading logic only on bar close/new bar to avoid repaint
    if(!IsNewBar()) return;
 
@@ -355,7 +576,8 @@ void OnTick()
    // 3. Read Bars & Technical Buffers (indices: 1 = closed bar, 2 = previous closed bar)
    MqlRates rates[];
    ArraySetAsSeries(rates, true);
-   if(CopyRates(_Symbol, _Period, 0, 4, rates) < 4) return;
+   int rates_needed = MathMax(20, InpSwingBars + 5);
+   if(CopyRates(_Symbol, _Period, 0, rates_needed, rates) < 4) return;
 
    double ema[10][2];
    for(int i = 0; i < 10; i++)
@@ -468,8 +690,18 @@ void OnTick()
    bool raw_buy  = setupA_buy  || setupB_buy  || setupC_buy;
    bool raw_sell = setupA_sell || setupB_sell || setupC_sell;
 
-   bool buy_signal  = raw_buy  && trend_ok && vol_ok && adx_ok && confirm_bull && cooldown_ok;
-   bool sell_signal = raw_sell && trend_ok && vol_ok && adx_ok && confirm_bear && cooldown_ok;
+   bool time_ok = IsTimeAllowed();
+
+   bool buy_signal  = raw_buy  && trend_ok && vol_ok && adx_ok && confirm_bull && cooldown_ok && time_ok;
+   bool sell_signal = raw_sell && trend_ok && vol_ok && adx_ok && confirm_bear && cooldown_ok && time_ok;
+
+   // Multi-Timeframe Trend Confluence Filter (Requires M15 Alignment)
+   if(InpUseMTFConfluence)
+   {
+      int bias15 = GetRibbonState(PERIOD_M15);
+      if(buy_signal && bias15 != 1)   buy_signal = false;
+      if(sell_signal && bias15 != -1) sell_signal = false;
+   }
 
    string eng_buy  = setupB_buy  ? "PULLBACK" : setupC_buy  ? "SQUEEZE" : "TREND";
    string eng_sell = setupB_sell ? "PULLBACK" : setupC_sell ? "SQUEEZE" : "TREND";
@@ -516,10 +748,9 @@ void OnTick()
    }
 
    // 8. Order Execution Routing
-   double sl_dist = (InpSlMode == SL_MODE_PRICE_DIST) ? InpSlPriceDist : (atr * InpAtrMult);
-   double tp_dist = (InpTpMode == TP_MODE_RATIO) ? (sl_dist * InpRewardRatio) : (atr * runner_tgt);
-   double slPoints = sl_dist / _Point;
-   double lots = CalculateLotSize(slPoints);
+   double est_sl_dist = (InpSlMode == SL_MODE_PRICE_DIST) ? InpSlPriceDist : (atr * InpAtrMult);
+   double est_tp_dist = (InpTpMode == TP_MODE_RATIO) ? (est_sl_dist * InpRewardRatio) : (atr * runner_tgt);
+   double est_lots    = CalculateLotSize(est_sl_dist / _Point);
 
    if(buy_signal)
    {
@@ -529,6 +760,24 @@ void OnTick()
       // Only enter if no opposite trades exist AND active same-direction trades < Max Limit
       if(total_short == 0 && total_long < InpMaxSameDirTrades)
       {
+         double sl_dist = (InpSlMode == SL_MODE_PRICE_DIST) ? InpSlPriceDist : (atr * InpAtrMult);
+         if(InpSlMode == SL_MODE_SWING_STRUCTURE)
+         {
+            double lowest_low = rates[1].low;
+            int n_bars = MathMin(InpSwingBars, ArraySize(rates) - 1);
+            for(int k = 1; k <= n_bars; k++)
+            {
+               if(rates[k].low < lowest_low) lowest_low = rates[k].low;
+            }
+            double ref_price = (InpEntryMode == ENTRY_MARKET_CLOSE) ? m_symbol.Ask() : (rates[1].close - pull_atr * atr);
+            sl_dist = ref_price - lowest_low + (atr * 0.20);
+            if(sl_dist < atr * 0.8) sl_dist = atr * 0.8;
+            if(sl_dist > atr * 3.0) sl_dist = atr * 3.0;
+         }
+         double tp_dist = (InpTpMode == TP_MODE_RATIO) ? (sl_dist * InpRewardRatio) : (atr * runner_tgt);
+         double slPoints = sl_dist / _Point;
+         double lots = CalculateLotSize(slPoints);
+
          if(InpEntryMode == ENTRY_MARKET_CLOSE)
          {
             double ask = m_symbol.Ask();
@@ -555,6 +804,24 @@ void OnTick()
       // Only enter if no opposite trades exist AND active same-direction trades < Max Limit
       if(total_long == 0 && total_short < InpMaxSameDirTrades)
       {
+         double sl_dist = (InpSlMode == SL_MODE_PRICE_DIST) ? InpSlPriceDist : (atr * InpAtrMult);
+         if(InpSlMode == SL_MODE_SWING_STRUCTURE)
+         {
+            double highest_high = rates[1].high;
+            int n_bars = MathMin(InpSwingBars, ArraySize(rates) - 1);
+            for(int k = 1; k <= n_bars; k++)
+            {
+               if(rates[k].high > highest_high) highest_high = rates[k].high;
+            }
+            double ref_price = (InpEntryMode == ENTRY_MARKET_CLOSE) ? m_symbol.Bid() : (rates[1].close + pull_atr * atr);
+            sl_dist = highest_high - ref_price + (atr * 0.20);
+            if(sl_dist < atr * 0.8) sl_dist = atr * 0.8;
+            if(sl_dist > atr * 3.0) sl_dist = atr * 3.0;
+         }
+         double tp_dist = (InpTpMode == TP_MODE_RATIO) ? (sl_dist * InpRewardRatio) : (atr * runner_tgt);
+         double slPoints = sl_dist / _Point;
+         double lots = CalculateLotSize(slPoints);
+
          if(InpEntryMode == ENTRY_MARKET_CLOSE)
          {
             double bid = m_symbol.Bid();
@@ -597,9 +864,19 @@ void OnTick()
                         (InpLotMode == LOT_RISK_PERC) ? (DoubleToString(InpRiskPercent, 1) + "% Equity") : 
                         (DoubleToString(InpFixedLot, 2) + " Fixed Lots");
       string sl_str   = (InpSlMode == SL_MODE_PRICE_DIST) ? ("$" + DoubleToString(InpSlPriceDist, 2) + " Price Dist") : 
+                        (InpSlMode == SL_MODE_SWING_STRUCTURE) ? (IntegerToString(InpSwingBars) + "-Bar Swing Structure") :
                         (DoubleToString(InpAtrMult, 1) + "x ATR (" + DoubleToString(atr * InpAtrMult, _Digits) + ")");
-      string tp_str   = (InpTpMode == TP_MODE_RATIO) ? ("1:" + DoubleToString(InpRewardRatio, 1) + " R:R ($" + DoubleToString(tp_dist, 2) + ")") : 
+      string tp_str   = (InpTpMode == TP_MODE_RATIO) ? ("1:" + DoubleToString(InpRewardRatio, 1) + " R:R ($" + DoubleToString(est_tp_dist, 2) + ")") : 
                         ("TP" + IntegerToString(runner_tgt) + " (" + IntegerToString(runner_tgt) + ".0x ATR)");
+
+      MqlDateTime cur_dt;
+      TimeToStruct(TimeTradeServer(), cur_dt);
+      int cur_h = cur_dt.hour;
+
+      string be_stat   = InpEnableBE ? (InpBeTrigger == BE_TRIGGER_TP1 ? "ON (TP1 hit)" : InpBeTrigger == BE_TRIGGER_R1 ? "ON (+1.0R)" : "ON") : "OFF";
+      string time_stat = (InpTimeFilter == TIME_FILTER_DISABLED) ? "24H ACTIVE" :
+                         (!IsTimeAllowed()) ? StringFormat("⛔ ASIAN BLOCKED (H%02d)", cur_h) :
+                         StringFormat("✅ ACTIVE (H%02d)", cur_h);
 
       string text = "====================================\n" +
                     "   ◆ BUCKSBELL V2 EXPERT ADVISOR\n" +
@@ -607,10 +884,11 @@ void OnTick()
                     " State:   " + status + "\n" +
                     " Symbol:  " + _Symbol + " [" + EnumToString(_Period) + "]\n" +
                     " Filter:  Max " + IntegerToString(InpMaxSameDirTrades) + " Trades | Lockout: " + (InpBlockOpposite ? "LOCKED" : "OFF") + "\n" +
+                    " Protect: BE: " + be_stat + " | Session: " + time_stat + "\n" +
                     " Risk:    " + risk_str + "\n" +
                     " SL Dist: " + sl_str + "\n" +
                     " Target:  " + tp_str + "\n" +
-                    " Lots:    " + DoubleToString(lots, 2) + "\n" +
+                    " Lots:    " + DoubleToString(est_lots, 2) + "\n" +
                     " ATR(14): " + DoubleToString(atr, _Digits) + "\n" +
                     " ADX(14): " + DoubleToString(adx_val, 1) + " (" + (adx_val > 25 ? "TRENDING" : adx_val > 18 ? "BUILDING" : "RANGING") + ")\n" +
                     "------------------------------------\n" +
